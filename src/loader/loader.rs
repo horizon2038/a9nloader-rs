@@ -2,12 +2,13 @@ use crate::{debug, error, info, warn};
 
 use core::ptr::{copy_nonoverlapping, write_bytes};
 
+use super::memory::allocate_owned_pages;
 use crate::loader::elf;
 use crate::util::*;
 use uefi::boot::{self, MemoryType};
 use xmas_elf::{
-    ElfFile,
     program::{ProgramHeader, Type as ProgramHeaderType},
+    ElfFile,
 };
 
 pub const AP_TRAMPOLINE_BASE: usize = 0x6000;
@@ -61,7 +62,7 @@ fn allocate_segment_at_exact_physical_address(program_header: &ProgramHeader) ->
         return Ok(());
     }
 
-    boot::allocate_pages(
+    allocate_owned_pages(
         boot::AllocateType::Address(physical_address as u64),
         MemoryType::RESERVED,
         pages,
@@ -136,7 +137,7 @@ pub fn load_init_at_anywhere(init_elf: &ElfFile, init_bytes: &[u8]) -> BootResul
     let mut base = span_start;
     let mut load_bias = 0usize;
 
-    uefi::boot::allocate_pages(
+    allocate_owned_pages(
         uefi::boot::AllocateType::AnyPages,
         MemoryType::RESERVED,
         total_pages,
@@ -311,7 +312,7 @@ pub fn reserve_ap_trampoline() -> BootResult<()> {
 
     let try_types = [MemoryType::UNUSABLE, MemoryType::RESERVED];
     for try_type in try_types {
-        let result = boot::allocate_pages(
+        let result = allocate_owned_pages(
             boot::AllocateType::Address(AP_TRAMPOLINE_BASE as u64),
             try_type,
             1,
