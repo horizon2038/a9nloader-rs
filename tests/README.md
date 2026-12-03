@@ -22,3 +22,36 @@ its firmware allocator/panic-handler features. ACPI reclaim and NVS are publishe
 as Device capabilities, not ordinary Free RAM; general Reserved/runtime/boot
 services remain excluded. This covers NVS tables, content preservation, mapping
 failure diagnostics, checksums and RSDT/page-boundary cases.
+
+## Graphics console regression
+
+From the Nanami workspace root:
+
+```sh
+CARGO_TARGET_DIR="$PWD/target" cargo test --manifest-path spencer/a9nloader-rs/tests/console/Cargo.toml --target "$(rustc -vV | sed -n 's/^host: //p')" --offline
+```
+
+This runs the production text renderer against a memory-backed screen without
+installing a UEFI system table. Logo and colored log output must succeed without
+calling firmware ConOut; the optional serial sink is absent. The old duplicated
+GOP/ConOut output panics in this test after drawing its first message.
+
+## Serial-free handoff diagnosis
+
+Build the Loader with `--features boot-trace` (off by default) for two
+Loader-only checkpoints. No Kernel instrumentation is required or included.
+The Loader draws a numbered panel at the bottom of the existing 32-bit GOP
+framebuffer. It uses direct volatile stores, not allocation or UEFI protocols,
+including after ExitBootServices. Filled squares show completed checkpoints:
+
+1. Before ExitBootServices.
+2. ExitBootServices returned.
+
+Stopping at stage 1 does not distinguish a firmware exit hang from a failure
+inside the exit helper. The host console tests check clipping, padded strides,
+bounds and unsupported geometry without any UEFI system table.
+
+Nanami has a separate userland framebuffer console enabled by
+`NANAMI_BOOT_TRACE=1`; see `nanami/docs/boot-trace.md` in the parent repository.
+It begins before capability-space construction and heap initialization and
+continues through Alpha startup without adding Kernel/HAL trace code.

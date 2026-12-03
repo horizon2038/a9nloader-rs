@@ -1,0 +1,16 @@
+[package]
+name = "a9nloader-console-tests"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+embedded-graphics = "0.8.1"
+embedded-text = "0.7.2"
+uefi = { version = "0.35", default-features = false }
+
+[[test]]
+name = "console"
+path = "console.rs"

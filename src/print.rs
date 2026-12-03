@@ -1,5 +1,6 @@
 use crate::screen;
 use core::fmt::Write;
+use uefi::{boot, proto::console::serial::Serial};
 
 extern crate alloc;
 
@@ -121,6 +122,17 @@ impl VirtualConsole<'_> {
 }
 
 static mut VIRTUAL_CONSOLE: Option<VirtualConsole<'static>> = None;
+static mut SERIAL: Option<boot::ScopedProtocol<Serial>> = None;
+
+pub fn init_serial() {
+    // A separate, optional serial sink must not depend on the graphics console.
+    let serial = boot::get_handle_for_protocol::<Serial>()
+        .and_then(boot::open_protocol_exclusive::<Serial>)
+        .ok();
+    unsafe {
+        SERIAL = serial;
+    }
+}
 
 #[doc(hidden)]
 pub fn _print(args: core::fmt::Arguments) {
@@ -152,9 +164,14 @@ pub fn _print(args: core::fmt::Arguments) {
             let _ = virtual_console.write_fmt(args);
         });
 
-        uefi::system::with_stdout(|stdout| {
-            stdout.write_fmt(args).expect("Failed to write to stdout");
-        });
+        // GOP is owned exclusively. ConOut may have been disconnected, so never
+        // call the firmware text console after graphics initialization.
+        #[allow(static_mut_refs)]
+        if let Some(serial) = SERIAL.as_mut() {
+            if serial.write_fmt(args).is_err() {
+                SERIAL = None;
+            }
+        }
     }
 }
 

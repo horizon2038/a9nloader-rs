@@ -14,6 +14,7 @@ use uefi::prelude::*;
 #[entry]
 fn main() -> Status {
     uefi_init();
+    print::init_serial();
     gui_init();
 
     log_a9nloader_info();
@@ -23,6 +24,18 @@ fn main() -> Status {
     });
 
     Status::SUCCESS
+}
+
+#[panic_handler]
+fn panic(info: &core::panic::PanicInfo) -> ! {
+    let boot_services_active = uefi::table::system_table_raw()
+        .is_some_and(|table| unsafe { !table.as_ref().boot_services.is_null() });
+    if boot_services_active {
+        print::_print(format_args!("[PANIC] {}\n", info));
+    }
+    loop {
+        core::hint::spin_loop();
+    }
 }
 
 fn uefi_init() {

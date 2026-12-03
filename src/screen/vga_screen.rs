@@ -251,11 +251,6 @@ impl screen::Screen for VgaScreen {
         for pixel in &mut self.back_buffer {
             *pixel = black;
         }
-
-        let _ = uefi::system::with_stdout(|stdout| {
-            let _ = uefi::proto::console::text::Output::clear(stdout);
-            uefi::proto::console::text::Output::reset(stdout, true)
-        });
     }
 
     fn draw_pixel(&mut self, x: usize, y: usize, color: screen::Color) {

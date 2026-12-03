@@ -16,6 +16,9 @@ pub use boot_info::*;
 mod frame_buffer_info;
 pub use frame_buffer_info::*;
 
+#[cfg(feature = "boot-trace")]
+mod boot_trace;
+
 use crate::info;
 use crate::util::*;
 
@@ -78,9 +81,23 @@ pub fn run() -> BootResult<()> {
                 unsafe {
                     BOOT_INFO.arch_info[0] = find_rsdp_address();
                     info!("Loading finished. Preparing to jump to kernel...");
+                    #[cfg(feature = "boot-trace")]
+                    let mut trace = {
+                        let framebuffer = FramebufferInfo::deserialize(
+                            &BOOT_INFO.arch_info[1..14].try_into().unwrap(),
+                        );
+                        let mut trace = boot_trace::BootTrace::new(framebuffer)
+                            .expect("Framebuffer cannot display boot trace");
+                        trace.prepare();
+                        trace.mark(1);
+                        trace
+                    };
                     let _ = uefi::boot::exit_boot_services(Some(
                         uefi::mem::memory_map::MemoryType::LOADER_DATA,
                     ));
+
+                    #[cfg(feature = "boot-trace")]
+                    trace.mark(2);
 
                     // jump to kernel with BOOT_INFO address
                     // sysv abi

@@ -1,11 +1,14 @@
 [package]
 name = "a9nloader-rs"
-version = "0.2.0"
+version = "0.3.1"
 edition = "2024"
 authors = ['Rekka "horizon" IGUMI']
 
+[features]
+boot-trace = []
+
 [dependencies]
-uefi = { version = "0.35", features = ["alloc", "global_allocator", "logger", "panic_handler"] }
+uefi = { version = "0.35", features = ["alloc", "global_allocator"] }
 xmas-elf = "0.10.0"
 embedded-graphics = "0.8.1"
 embedded-text = "0.7.2"
