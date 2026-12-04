@@ -11,7 +11,8 @@ use xmas_elf::{
     ElfFile,
 };
 
-pub const AP_TRAMPOLINE_BASE: usize = 0x6000;
+pub const AP_TRAMPOLINE_BASE: usize = 0x5000;
+const AP_TRAMPOLINE_PAGES: usize = 2; // Trampoline and its GDTR, matching kernel.ld.
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -315,7 +316,7 @@ pub fn reserve_ap_trampoline() -> BootResult<()> {
         let result = allocate_owned_pages(
             boot::AllocateType::Address(AP_TRAMPOLINE_BASE as u64),
             try_type,
-            1,
+            AP_TRAMPOLINE_PAGES,
         );
 
         match result {
