@@ -26,12 +26,17 @@ const KERNEL_PATH: &str = r"\kernel\kernel.elf";
 const INIT_PATH: &str = r"\kernel\init.elf";
 
 pub fn run() -> BootResult<()> {
+    crate::gui::progress(crate::gui::Step::ReadKernel);
     info!("Starting load a kernel...");
     let mut kernel_entry_point: usize = 0;
 
     read_entire_file(KERNEL_PATH).and_then(|kernel_bytes| {
+        crate::gui::progress(crate::gui::Step::ParseKernel);
         parse_elf(&kernel_bytes)
-            .and_then(|kernel_elf| load_kernel_at_physical_address(&kernel_elf, &kernel_bytes))
+            .and_then(|kernel_elf| {
+                crate::gui::progress(crate::gui::Step::LoadKernel);
+                load_kernel_at_physical_address(&kernel_elf, &kernel_bytes)
+            })
             .map(|entry_point| {
                 info!(
                     "Kernel loaded successfully at entry point: 0x{:016x}",
@@ -39,11 +44,21 @@ pub fn run() -> BootResult<()> {
                 );
                 kernel_entry_point = entry_point;
             })
-            .and_then(|_| reserve_ap_trampoline())
-            .and_then(|_| read_entire_file(INIT_PATH))
+            .and_then(|_| {
+                crate::gui::progress(crate::gui::Step::ReserveTrampoline);
+                reserve_ap_trampoline()
+            })
+            .and_then(|_| {
+                crate::gui::progress(crate::gui::Step::ReadInit);
+                read_entire_file(INIT_PATH)
+            })
             .and_then(|init_bytes| {
+                crate::gui::progress(crate::gui::Step::ParseInit);
                 parse_elf(&init_bytes)
-                    .and_then(|init_elf| load_init_at_anywhere(&init_elf, &init_bytes))
+                    .and_then(|init_elf| {
+                        crate::gui::progress(crate::gui::Step::LoadInit);
+                        load_init_at_anywhere(&init_elf, &init_bytes)
+                    })
                     .map(|fetched_init_image_info| {
                         info!(
                             "Init loaded successfully at entry point: 0x{:016x}",
@@ -63,6 +78,7 @@ pub fn run() -> BootResult<()> {
                     })
             })
             .and_then(|_| {
+                crate::gui::progress(crate::gui::Step::BuildMemoryMap);
                 info!("Preparing memory info...");
                 make_memory_info().map(|memory_info| {
                     for i in 0..memory_info.memory_map_count as usize {
@@ -73,14 +89,16 @@ pub fn run() -> BootResult<()> {
                         );
                     }
                     unsafe { BOOT_INFO.memory_info = memory_info };
-                    
                 })
             })
             .map(|_| {
+                crate::gui::progress(crate::gui::Step::FindAcpi);
                 // arch_info[0]: rsdp
                 unsafe {
                     BOOT_INFO.arch_info[0] = find_rsdp_address();
                     info!("Loading finished. Preparing to jump to kernel...");
+                    // The last graphical update must precede ExitBootServices.
+                    crate::gui::progress(crate::gui::Step::ExitFirmware);
                     #[cfg(feature = "boot-trace")]
                     let mut trace = {
                         let framebuffer = FramebufferInfo::deserialize(

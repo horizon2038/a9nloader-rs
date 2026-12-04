@@ -2,11 +2,10 @@
 #![no_std]
 #![allow(dead_code)]
 
-mod screen;
-use screen::Screen;
 mod gui;
 mod loader;
 mod print;
+mod screen;
 mod util;
 
 use uefi::prelude::*;
@@ -15,13 +14,15 @@ use uefi::prelude::*;
 fn main() -> Status {
     uefi_init();
     print::init_serial();
-    gui_init();
+    gui::init();
 
     log_a9nloader_info();
 
-    loader::run().unwrap_or_else(|e| {
+    if let Err(e) = loader::run() {
         error!("Failed to run loader: {}", e);
-    });
+        gui::fail();
+        return Status::LOAD_ERROR;
+    }
 
     Status::SUCCESS
 }
@@ -32,6 +33,7 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
         .is_some_and(|table| unsafe { !table.as_ref().boot_services.is_null() });
     if boot_services_active {
         print::_print(format_args!("[PANIC] {}\n", info));
+        gui::fail();
     }
     loop {
         core::hint::spin_loop();
@@ -53,30 +55,6 @@ const A9NLOADER_LOGO: &str = r#"
  / ___ \__, | |\  | |__| (_) | (_| | (_| |  __/ |   
 /_/   \_\/_/|_| \_|_____\___/ \__,_|\__,_|\___|_|   
 "#;
-
-fn gui_init() {
-    screen::init_screen();
-    gui::draw_bmp(gui::A9N_LOADER_SPLASH_BMP, 0, 0);
-
-    let screen = screen::current_screen();
-    let width = screen.width();
-    let height = screen.height();
-
-    for y in 80..height {
-        for x in 0..width {
-            screen.draw_pixel(
-                x,
-                y,
-                screen::Color {
-                    red: 0x14,
-                    green: 0x14,
-                    blue: 0x14,
-                    alpha: 0xff,
-                },
-            );
-        }
-    }
-}
 
 fn log_a9nloader_info() {
     println!("{}", A9NLOADER_LOGO);

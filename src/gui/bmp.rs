@@ -1,185 +1,98 @@
-use crate::screen;
+use embedded_graphics::{pixelcolor::Rgb888, prelude::*, primitives::Rectangle};
 
 pub struct Bmp<'a> {
     width: usize,
     height: usize,
-    pixel_width: usize,
-    pixel_raw: &'a [u8],
+    stride: usize,
+    top_down: bool,
+    pixels: &'a [u8],
 }
 
-impl Bmp<'_> {
-    pub fn new(raw_bmp: &[u8]) -> Option<Bmp<'_>> {
-        if raw_bmp.len() < 54 {
-            return None; // Not enough data for BMP header
-        }
-
-        let dimensions = get_bmp_dimensions(raw_bmp)?;
-        let header = &raw_bmp[0..54];
-        let pixel_raw = &raw_bmp[54..];
-
-        let pixel_width = match header[28] {
-            24 => {
-                // 24-bit bmp
-                3
-            }
-            32 => {
-                // 32-bit bmp
-                4
-            }
-            _ => {
-                return None; // Unsupported bit depth
-            }
+impl<'a> Bmp<'a> {
+    /// Read an uncompressed, 24-bit BMP, including row padding and orientation.
+    pub fn new(bytes: &'a [u8]) -> Option<Self> {
+        let header = bytes.get(..54)?;
+        let word = |offset| {
+            u32::from_le_bytes([
+                header[offset],
+                header[offset + 1],
+                header[offset + 2],
+                header[offset + 3],
+            ])
         };
-
-        Some(Bmp {
-            width: dimensions.0,
-            height: dimensions.1,
-            pixel_width,
-            pixel_raw,
+        if &header[..2] != b"BM"
+            || word(14) < 40
+            || header[26..28] != [1, 0]
+            || header[28..30] != [24, 0]
+            || word(30) != 0
+        {
+            return None;
+        }
+        let width = word(18) as i32;
+        let height = word(22) as i32;
+        if width <= 0 || height == 0 || height == i32::MIN {
+            return None;
+        }
+        let width = width as usize;
+        let stride = width.checked_mul(3)?.checked_add(3)? & !3;
+        let offset = word(10) as usize;
+        if offset < 14usize.checked_add(word(14) as usize)? {
+            return None;
+        }
+        let length = stride.checked_mul(height.unsigned_abs() as usize)?;
+        Some(Self {
+            width,
+            height: height.unsigned_abs() as usize,
+            stride,
+            top_down: height < 0,
+            pixels: bytes.get(offset..offset.checked_add(length)?)?,
         })
     }
 
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
-    pub fn height(&self) -> usize {
-        self.height
-    }
-
-    pub fn pixel_raw(&self) -> &[u8] {
-        self.pixel_raw
-    }
-
-    pub fn pixel_width(&self) -> usize {
-        self.pixel_width
-    }
-
-    // return pixel with iter
-    pub fn pixel_iter(&self) -> impl Iterator<Item = (usize, usize, screen::Color)> + '_ {
-        self.pixel_raw
-            .chunks(self.pixel_width)
-            .enumerate()
-            .flat_map(move |(i, chunk)| {
-                if chunk.len() < self.pixel_width {
-                    return None; // Skip incomplete pixels
-                }
-                let x = i % self.width;
-                let y = i / self.width;
-                let blue = chunk[0];
-                let green = chunk[1];
-                let red = chunk[2];
-                let alpha = if self.pixel_width == 4 {
-                    chunk[3]
-                } else {
-                    0xff // Default alpha for 24-bit BMP
-                };
-                Some((
-                    x,
-                    y,
-                    screen::Color {
-                        red,
-                        green,
-                        blue,
-                        alpha,
-                    },
-                ))
+    pub fn draw<D: DrawTarget<Color = Rgb888>>(
+        &self,
+        screen: &mut D,
+        top_center: Point,
+        height: u32,
+    ) {
+        if height == 0 {
+            return;
+        }
+        let width = (self.width * height as usize / self.height).max(1) as u32;
+        let bounds = Rectangle::new(
+            top_center - Point::new(width as i32 / 2, 0),
+            Size::new(width, height),
+        );
+        let colors = (0..height).flat_map(|y| {
+            let source_y = y as usize * (self.height - 1) * 256 / (height - 1).max(1) as usize;
+            (0..width).map(move |x| {
+                let source_x = x as usize * (self.width - 1) * 256 / (width - 1).max(1) as usize;
+                self.sample(source_x, source_y)
             })
+        });
+        let _ = screen.fill_contiguous(&bounds, colors);
     }
-}
 
-pub fn draw_bmp(splash: &[u8], start_x: usize, start_y: usize) {
-    // let mut screen = screen::VgaScreen::new();
-    // screen.clear();
-    let screen = screen::current_screen();
-
-    let bmp_dimensions = get_bmp_dimensions(splash).unwrap_or((0, 0));
-
-    use crate::screen::Screen;
-    let scale_x = screen.width() as f32 / bmp_dimensions.0 as f32;
-    let scale_y = screen.height() as f32 / bmp_dimensions.1 as f32;
-    let scale = if scale_x < scale_y { scale_x } else { scale_y };
-
-    let scaled_width = (bmp_dimensions.0 as f32 * scale) as usize;
-    let scaled_height = (bmp_dimensions.1 as f32 * scale) as usize;
-
-    // let start_x = (screen.width() - scaled_width) / 2;
-    // let start_y = (screen.height() - scaled_height) / 2;
-
-    let pixel_data = &splash[54..];
-
-    for y in 0..scaled_height {
-        for x in 0..scaled_width {
-            let src_x = (x as f32 / scale) as usize;
-            let src_y = (y as f32 / scale) as usize;
-
-            let offset = (src_y * bmp_dimensions.0 + src_x) * 3;
-            if offset + 2 >= pixel_data.len() {
-                continue; // Prevent out-of-bounds access
+    // Bilinear sampling keeps antialiased SVG edges smooth at each screen size.
+    fn sample(&self, x: usize, y: usize) -> Rgb888 {
+        let pixel = |x, mut y| {
+            if !self.top_down {
+                y = self.height - y - 1;
             }
-
-            let blue = pixel_data[offset];
-            let green = pixel_data[offset + 1];
-            let red = pixel_data[offset + 2];
-
-            screen.draw_pixel(
-                start_x + x,
-                start_y + y,
-                screen::Color {
-                    red,
-                    green,
-                    blue,
-                    alpha: 0xff,
-                },
-            );
-        }
+            let offset = y * self.stride + x * 3;
+            &self.pixels[offset..offset + 3]
+        };
+        let left = x / 256;
+        let top = y / 256;
+        let right = (left + 1).min(self.width - 1);
+        let bottom = (top + 1).min(self.height - 1);
+        let blend = |channel| {
+            let upper = pixel(left, top)[channel] as usize * (256 - x % 256)
+                + pixel(right, top)[channel] as usize * (x % 256);
+            let lower = pixel(left, bottom)[channel] as usize * (256 - x % 256)
+                + pixel(right, bottom)[channel] as usize * (x % 256);
+            ((upper * (256 - y % 256) + lower * (y % 256)) / (256 * 256)) as u8
+        };
+        Rgb888::new(blend(2), blend(1), blend(0))
     }
-    screen.flush_all();
-}
-pub fn draw_bmp_to_screen<Screen>(
-    bmp: &Bmp,
-    screen: &mut Screen,
-    start_x: usize,
-    start_y: usize,
-    scale: f32,
-) where
-    Screen: screen::Screen,
-{
-    for (x, y, color) in bmp.pixel_iter() {
-        let scaled_x = (x as f32 * scale) as usize + start_x;
-        let scaled_y = (y as f32 * scale) as usize + start_y;
-
-        if scaled_x < screen.width() && scaled_y < screen.height() {
-            screen.draw_pixel(scaled_x, scaled_y, color);
-        }
-    }
-}
-
-pub fn get_bmp_dimensions(header: &[u8]) -> Option<(usize, usize)> {
-    if header.len() < 18 {
-        return None; // Not enough data for dimensions
-    }
-
-    // width: 18 +4
-    let width_bytes = &header[18..22];
-    // height: 22 +4
-    let height_bytes = &header[22..26];
-
-    let width = u32::from_le_bytes([
-        width_bytes[0],
-        width_bytes[1],
-        width_bytes[2],
-        width_bytes[3],
-    ]) as usize;
-
-    // height is stored as a signed integer in BMP files, but we treat it as unsigned here.
-    let height_raw = i32::from_le_bytes([
-        height_bytes[0],
-        height_bytes[1],
-        height_bytes[2],
-        height_bytes[3],
-    ]);
-    let height = height_raw.unsigned_abs() as usize;
-
-    Some((width, height))
 }

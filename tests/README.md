@@ -23,7 +23,7 @@ as Device capabilities, not ordinary Free RAM; general Reserved/runtime/boot
 services remain excluded. This covers NVS tables, content preservation, mapping
 failure diagnostics, checksums and RSDT/page-boundary cases.
 
-## Graphics console regression
+## Graphical boot screen
 
 From the Nanami workspace root:
 
@@ -31,10 +31,12 @@ From the Nanami workspace root:
 CARGO_TARGET_DIR="$PWD/target" cargo test --manifest-path spencer/a9nloader-rs/tests/console/Cargo.toml --target "$(rustc -vV | sed -n 's/^host: //p')" --offline
 ```
 
-This runs the production text renderer against a memory-backed screen without
-installing a UEFI system table. Logo and colored log output must succeed without
-calling firmware ConOut; the optional serial sink is absent. The old duplicated
-GOP/ConOut output panics in this test after drawing its first message.
+This runs the production GUI against a memory-backed screen without installing
+a UEFI system table, firmware ConOut, keyboard or serial sink. It checks all
+loading stages at resolutions from 320x240 to 2560x1440, hidden logs without
+framebuffer transfers, bounded diagnostics, automatic error display, and hiding
+details without damaging the splash. BMP checks cover truncated headers, row
+padding and both image orientations.
 
 ## Serial-free handoff diagnosis
 
